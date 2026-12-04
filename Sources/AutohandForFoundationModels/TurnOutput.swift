@@ -15,6 +15,7 @@ private struct CompletionChunk: Decodable {
         var function: Function?
       }
       var content: String?
+      var refusal: String?
       var tool_calls: [Tool]?
     }
     var index: Int
@@ -23,9 +24,44 @@ private struct CompletionChunk: Decodable {
   }
   struct UpstreamError: Decodable {}
   struct Usage: Decodable {
-    var prompt_tokens: Int
-    var completion_tokens: Int
+    struct InputDetails: Decodable { let cached_tokens: Int? }
+    struct OutputDetails: Decodable { let reasoning_tokens: Int? }
+    let prompt_tokens: Int?
+    let completion_tokens: Int?
+    let input_tokens: Int?
+    let output_tokens: Int?
+    let total_tokens: Int?
+    let prompt_tokens_details: InputDetails?
+    let input_tokens_details: InputDetails?
+    let completion_tokens_details: OutputDetails?
+    let cache_read_input_tokens: Int?
+    let cached_tokens: Int?
+
+    // Some providers report visible and reasoning output separately. Include reasoning
+    // in the output total only when the provider's own total confirms that convention.
+    func counts() throws -> LanguageModelExecutorGenerationChannel.Usage {
+      guard let input = prompt_tokens ?? input_tokens,
+        let visible = completion_tokens ?? output_tokens,
+        input >= 0, visible >= 0, visible <= Int.max - input
+      else { throw AutohandGenerationError.invalidResponse }
+      let cached =
+        prompt_tokens_details?.cached_tokens ?? input_tokens_details?.cached_tokens
+        ?? cache_read_input_tokens ?? cached_tokens ?? 0
+      let reasoning = completion_tokens_details?.reasoning_tokens ?? 0
+      guard reasoning >= 0, (0...input).contains(cached) else {
+        throw AutohandGenerationError.invalidResponse
+      }
+      let base = input + visible
+      let separate = reasoning <= Int.max - base && total_tokens == base + reasoning
+      let output = separate ? visible + reasoning : visible
+      guard reasoning <= output else { throw AutohandGenerationError.invalidResponse }
+      return .init(
+        input: .init(totalTokenCount: input, cachedTokenCount: cached),
+        output: .init(totalTokenCount: output, reasoningTokenCount: reasoning))
+    }
   }
+  var id: String?
+  var model: String?
   var choices: [Choice]?
   var error: UpstreamError?
   var usage: Usage?
@@ -41,6 +77,9 @@ struct TurnOutput {
   }
   let turn: TurnRequest
   private var calls: [Int: Call] = [:]
+  private var completionID: String?
+  private var pendingCallBytes = 0
+  private var refusal = ""
   private var finish: String?
   private var hasText = false
   private var usage: CompletionChunk.Usage?
@@ -54,15 +93,40 @@ struct TurnOutput {
       throw AutohandGenerationError.invalidResponse
     }
     guard chunk.error == nil else { throw AutohandGenerationError.upstreamFailure }
+    if let model = chunk.model, model != turn.model.rawValue {
+      throw AutohandGenerationError.modelMismatch
+    }
+    // An ID is optional on compatible endpoints. Store only bounded, printable identifiers.
+    if completionID == nil, let id = chunk.id, (1...256).contains(id.utf8.count),
+      id.utf8.allSatisfy({ (33...126).contains($0) })
+    {
+      completionID = id
+    }
     if let counts = chunk.usage { usage = counts }
     if chunk.choices?.isEmpty == true, chunk.usage != nil { return nil }
     guard let choices = chunk.choices, choices.count == 1, let choice = choices.first,
       choice.index == 0, finish == nil
     else { throw AutohandGenerationError.invalidResponse }
+    if let explanation = choice.delta.refusal {
+      // Preserve the user-visible explanation, including fragmented tokens, without allowing
+      // an open stream to retain unlimited output on the device.
+      guard explanation.utf8.count <= 64 * 1024 - refusal.utf8.count else {
+        throw AutohandGenerationError.invalidResponse
+      }
+      refusal += explanation
+    }
     for fragment in choice.delta.tool_calls ?? [] {
       guard fragment.index >= 0, fragment.type == nil || fragment.type == "function" else {
         throw AutohandGenerationError.invalidResponse
       }
+      let idBytes = calls[fragment.index]?.id == nil ? fragment.id?.utf8.count ?? 0 : 0
+      let addedBytes =
+        idBytes + (fragment.function?.name?.utf8.count ?? 0)
+        + (fragment.function?.arguments?.utf8.count ?? 0)
+      guard fragment.index < 128, addedBytes <= 4 * 1024 * 1024 - pendingCallBytes else {
+        throw AutohandGenerationError.toolCallLimit
+      }
+      pendingCallBytes += addedBytes
       // Mutate in place to keep repeated fragments amortized linear in their byte count.
       if let id = fragment.id {
         if let existing = calls[fragment.index]?.id, existing != id {
@@ -78,7 +142,7 @@ struct TurnOutput {
     finish = choice.finish_reason
     if let text = choice.delta.content, !text.isEmpty {
       hasText = true
-      if !turn.guided { return text }
+      if !turn.guided && refusal.isEmpty { return text }
     }
     return nil
   }
@@ -86,6 +150,11 @@ struct TurnOutput {
   func complete() throws -> [LanguageModelExecutorGenerationChannel.Event] {
     typealias Event = LanguageModelExecutorGenerationChannel.Event
     var events: [Event] = []
+    if !refusal.isEmpty {
+      guard finish != nil else { throw AutohandGenerationError.invalidResponse }
+      throw LanguageModelError.refusal(
+        .init(explanation: refusal, debugDescription: "The model declined this request."))
+    }
     switch finish {
     case "stop" where calls.isEmpty && !turn.requiresTool && hasText:
       break
@@ -118,6 +187,13 @@ struct TurnOutput {
               action: .toolCall(
                 id: id, name: call.name,
                 action: .appendArguments(call.arguments, tokenCount: 0))))
+          if let completionID {
+            events.append(
+              .toolCalls(
+                action: .toolCall(
+                  id: id, name: call.name,
+                  action: .updateMetadata(["autohand.completionID": completionID]))))
+          }
         }
       }
     case "length": throw AutohandGenerationError.outputLimit
@@ -126,16 +202,16 @@ struct TurnOutput {
         .init(debugDescription: "The upstream service filtered this response."))
     default: throw AutohandGenerationError.invalidResponse
     }
+    let endsWithTool = calls.values.contains { $0.name != TurnRequest.schemaTool }
+    if !endsWithTool, let completionID {
+      events.append(.response(action: .updateMetadata(["autohand.completionID": completionID])))
+    }
     if let usage {
-      let input = LanguageModelExecutorGenerationChannel.Usage.Input(
-        totalTokenCount: usage.prompt_tokens, cachedTokenCount: 0)
-      let output = LanguageModelExecutorGenerationChannel.Usage.Output(
-        totalTokenCount: usage.completion_tokens, reasoningTokenCount: 0)
-      let endsWithTool = calls.values.contains { $0.name != TurnRequest.schemaTool }
+      let counts = try usage.counts()
       events.append(
         endsWithTool
-          ? .toolCalls(action: .updateUsage(input: input, output: output))
-          : .response(action: .updateUsage(input: input, output: output)))
+          ? .toolCalls(action: .updateUsage(input: counts.input, output: counts.output))
+          : .response(action: .updateUsage(input: counts.input, output: counts.output)))
     }
     return events
   }
