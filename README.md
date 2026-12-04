@@ -4,7 +4,7 @@ Use Fantail and Moa in an Apple app through `LanguageModelSession`. The session 
 
 ## Run the example in Xcode
 
-Open the Model Workbench project from the repository, select the **ModelWorkbench** scheme and **My Mac**, then choose **Product → Run**. Leave the connection on **Local fixture** for a reproducible first run. Send the sample prompt with Fantail, then switch to Moa and choose **Structured** to see a typed release summary. For a hosted request, select **Autohand API** and supply your own development key. [Model Workbench project and instructions](Examples/ModelWorkbench/) · [Walkthrough with screenshots](https://docs.autohand.ai/integrations/apple-foundation-models)
+Open Model Workbench in Xcode, select the **ModelWorkbench** scheme and **My Mac**, and choose **Product → Run**. The app opens in **Autohand API** with **Text** selected. Select **Use CLI sign-in** or paste a Console key. Ask Fantail or Moa a question, then send a follow-up in the same session. **Local fixture** replays a fixed release review without credentials. [Model Workbench project and instructions](Examples/ModelWorkbench/) · [Walkthrough with screenshots](https://docs.autohand.ai/integrations/apple-foundation-models)
 
 ## Install
 
@@ -12,7 +12,7 @@ Use Xcode 27 and deploy to macOS 27, iOS 27, visionOS 27, or watchOS 27. Add the
 
 ```swift
 // Package dependencies
-.package(url: "https://github.com/autohandai/autohand-code-for-foundation-models.git", from: "0.2.0")
+.package(url: "https://github.com/autohandai/autohand-code-for-foundation-models.git", from: "0.2.1")
 
 // Target dependencies
 .product(name: "AutohandForFoundationModels", package: "autohand-code-for-foundation-models")

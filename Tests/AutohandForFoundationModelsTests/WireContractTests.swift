@@ -72,3 +72,21 @@ private func turn(
   let names = tools.compactMap { ($0["function"] as? [String: Any])?["name"] as? String }
   #expect(names == ["lookup"])
 }
+
+@Test func terminalUsageCannotChangeTheFinishOrAppendContent() throws {
+  let stop = Data(
+    #"{"choices":[{"index":0,"delta":{"content":"Done"},"finish_reason":"stop"}]}"#.utf8)
+  for choice in [
+    #"{"index":0,"delta":{"content":"late"},"finish_reason":"stop"}"#,
+    #"{"index":0,"delta":{"refusal":"late"},"finish_reason":"stop"}"#,
+    #"{"index":0,"delta":{"tool_calls":[{"index":0}]},"finish_reason":"stop"}"#,
+    #"{"index":0,"delta":{},"finish_reason":"length"}"#,
+    #"{"index":1,"delta":{},"finish_reason":"stop"}"#,
+  ] {
+    var output = TurnOutput(turn: try turn())
+    _ = try output.receive(stop)
+    let frame = Data(
+      "{\"choices\":[\(choice)],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}".utf8)
+    #expect(throws: AutohandGenerationError.invalidResponse) { try output.receive(frame) }
+  }
+}

@@ -35,3 +35,8 @@ Call limits, JPEG quality, and remote token counts are explicit. A small JPEG ma
 [ModelTurn](../../spec/ModelTurn.tla) models completion, cancellation, and validated tool dispatch. [StreamEnvelope](../../spec/StreamEnvelope.tla) models model mismatches, refusals, and bounded pending tool data before dispatch. These finite models abstract away network bytes, images, credential issuance, and the Apple runtime.
 
 [Request policy tests](../../Tests/AutohandForFoundationModelsTests/RequestPolicyTests.swift) exercise refreshed credentials through a native session, token budgets, image dimensions, text attachments, and transcript replay. [Response tests](../../Tests/AutohandForFoundationModelsTests/OutputFeatureTests.swift) exercise stream behavior against application-visible results and checked metadata.
+
+
+### Terminal usage receipts
+
+Hosted Fantail can finish a choice and then repeat its index and finish reason in usage receipts. The first receipt can contain provisional counts. Keep the last receipt through the SDK’s end-of-stream check and validate its totals before reporting usage to Apple. A repeated terminal choice must carry usage and have an empty delta for content, refusal, and tool calls. A changed finish reason or additional output still fails the turn.

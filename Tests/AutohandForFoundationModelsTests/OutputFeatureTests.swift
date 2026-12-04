@@ -29,6 +29,14 @@ private final class OutputFixture: URLProtocol, @unchecked Sendable {
           #"{"id":"chatcmpl-example","model":"moa","choices":[{"index":0,"delta":{"content":"Complete."},"finish_reason":"stop"}]}"#,
           #"{"choices":[],"usage":{"prompt_tokens":24,"completion_tokens":15,"prompt_tokens_details":{"cached_tokens":16},"completion_tokens_details":{"reasoning_tokens":9}}}"#,
         ]
+      case "terminal-usage.invalid":
+        chunks = [
+          #"{"model":"fantail","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}"#,
+          #"{"model":"fantail","choices":[{"index":0,"delta":{"content":"cobalt-47"},"finish_reason":null}]}"#,
+          #"{"model":"fantail","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#,
+          #"{"model":"fantail","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0,"prompt_tokens_details":{"cached_tokens":192}}}"#,
+          #"{"model":"fantail","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":308,"completion_tokens":5,"total_tokens":313,"prompt_tokens_details":{"cached_tokens":192}}}"#,
+        ]
       case "tool-id.invalid":
         var body = request.httpBody ?? Data()
         if let stream = request.httpBodyStream {
@@ -79,13 +87,15 @@ private final class OutputFixture: URLProtocol, @unchecked Sendable {
   override func stopLoading() {}
 }
 
-private func session(_ host: String, tools: [any Tool] = []) throws -> LanguageModelSession {
+private func session(_ host: String, model: AutohandModel = .moa, tools: [any Tool] = []) throws
+  -> LanguageModelSession
+{
   let config = URLSessionConfiguration.ephemeral
   config.protocolClasses = [OutputFixture.self]
   let endpoint = try #require(URL(string: "https://\(host).invalid/v1"))
   return LanguageModelSession(
     model: AutohandLanguageModel(
-      model: .moa, apiKey: "fixture",
+      model: model, apiKey: "fixture",
       baseURL: endpoint, session: URLSession(configuration: config)), tools: tools)
 }
 
@@ -179,4 +189,12 @@ private func newReducer() throws -> TurnOutput {
   #expect(response.usage.output.reasoningTokenCount == 9)
   #expect(response.usage.output.totalTokenCount == 13)
   #expect(response.usage.totalTokenCount == 20)
+}
+
+@Test func usesFinalUsageFromRepeatedTerminalChoice() async throws {
+  let response = try await session("terminal-usage", model: .fantail).respond(to: "Which word?")
+  #expect(response.content == "cobalt-47")
+  #expect(response.usage.input.totalTokenCount == 308)
+  #expect(response.usage.input.cachedTokenCount == 192)
+  #expect(response.usage.output.totalTokenCount == 5)
 }

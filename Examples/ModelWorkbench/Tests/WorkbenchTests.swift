@@ -5,8 +5,36 @@ import Testing
 
 @MainActor
 struct WorkbenchTests {
+  @Test func cliLoginUsesTheSignedInAccount() throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try Data(
+      #"{"auth":{"token":"mock-auth-only"},"autohandai":{"accountToken":"older","apiKey":"unrelated"},"api":{"accountId":"team-example"}}"#
+        .utf8
+    ).write(to: url)
+    let workbench = Workbench()
+    workbench.useCLILogin(configURL: url, accountOverride: nil)
+    workbench.prompt = "Hello"
+    #expect(workbench.usingCLILogin && workbench.canSend)
+    #expect(workbench.key.isEmpty)
+    workbench.disconnectCLI()
+    #expect(!workbench.canSend)
+    try Data(#"{"autohandai":{"apiKey":"unrelated"}}"#.utf8).write(to: url)
+    workbench.useCLILogin(configURL: url, accountOverride: nil)
+    #expect(!workbench.canSend)
+    #expect(workbench.problem != nil)
+  }
+
+  @Test func startsInLiveChatWithAnEmptyComposer() {
+    let workbench = Workbench()
+    #expect(workbench.connection == .hosted)
+    #expect(workbench.format == .text)
+    #expect(workbench.prompt.isEmpty)
+  }
+
   @Test func fixtureRunsBothFoundationModelsPaths() async throws {
     let workbench = Workbench()
+    workbench.connection = .fixture
     workbench.prompt = Workbench.sample
     await workbench.generate()
     #expect(workbench.entries.last?.answer.contains("signing") == true)
@@ -21,6 +49,7 @@ struct WorkbenchTests {
     #expect(workbench.entries.last?.receipt?.inputTokens == 68)
     workbench.outputCap = 256
     #expect(workbench.entries.isEmpty)
+    workbench.prompt = Workbench.sample
     await workbench.generate()
     #expect(workbench.entries.last?.summary != nil)
   }
@@ -32,10 +61,17 @@ struct WorkbenchTests {
     workbench.connection = .hosted
     workbench.outputCap = 256
     workbench.key = "mock-auth-only"
+    workbench.prompt = "Remember the word kumquat."
     await workbench.generate()
+    #expect(workbench.prompt.isEmpty)
     #expect(workbench.entries.count == 1)
     #expect(workbench.problem == nil)
-    #expect(workbench.entries.last?.answer == "Hosted request intercepted.")
+    #expect(workbench.entries.last?.answer == "I will remember kumquat.")
+    workbench.prompt = "Which word did I give you?"
+    await workbench.generate()
+    #expect(workbench.problem == nil)
+    #expect(workbench.entries.map(\.answer) == ["I will remember kumquat.", "Kumquat."])
+    #expect(workbench.prompt.isEmpty)
   }
 
   @Test func hostedModeRequiresAnExplicitKey() async {
@@ -68,8 +104,26 @@ private final class HostedProbe: URLProtocol, @unchecked Sendable {
       return
     }
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    let messages = (body?["messages"] as? [[String: Any]] ?? []).filter {
+      $0["role"] as? String != "system"
+    }
+    let roles = messages.compactMap { $0["role"] as? String }
+    let contents = messages.compactMap { $0["content"] as? String }
+    let answer: String
+    if messages.count == 1 {
+      #expect(roles == ["user"])
+      #expect(contents == ["Remember the word kumquat."])
+      answer = "I will remember kumquat."
+    } else {
+      #expect(roles == ["user", "assistant", "user"])
+      #expect(
+        contents == [
+          "Remember the word kumquat.", "I will remember kumquat.", "Which word did I give you?",
+        ])
+      answer = "Kumquat."
+    }
     let chunk =
-      #"{"choices":[{"index":0,"delta":{"content":"Hosted request intercepted."},"finish_reason":"stop"}]}"#
+      #"{"choices":[{"index":0,"delta":{"content":"\#(answer)"},"finish_reason":"stop"}]}"#
     client?.urlProtocol(self, didLoad: Data("data: \(chunk)\n\ndata: [DONE]\n\n".utf8))
     client?.urlProtocolDidFinishLoading(self)
   }

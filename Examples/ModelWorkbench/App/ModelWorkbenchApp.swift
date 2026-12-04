@@ -13,7 +13,8 @@ struct ModelWorkbenchApp: App {
 }
 
 struct WorkbenchView: View {
-  @State private var workbench = Workbench()
+  @State private var workbench = Workbench(
+    key: ProcessInfo.processInfo.environment["AUTOHAND_API_KEY"] ?? "")
   @State private var activeTask: Task<Void, Never>?
 
   var body: some View {
@@ -22,7 +23,8 @@ struct WorkbenchView: View {
       Divider()
       VStack(spacing: 0) {
         VStack(alignment: .leading, spacing: 6) {
-          Text("Session transcript").font(.system(size: 31, weight: .semibold))
+          Text(workbench.connection == .hosted ? "Conversation" : "Sample transcript").font(
+            .system(size: 31, weight: .semibold))
           Text(
             workbench.connection == .fixture
               ? "Local fixture · No network requests" : "Hosted session · api.autohand.ai"
@@ -56,8 +58,16 @@ struct WorkbenchView: View {
         )
         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         if workbench.connection == .hosted {
-          SecureField("Autohand API key", text: $workbench.key).textFieldStyle(.roundedBorder)
-          Text("Key held in memory until you quit.").font(.caption).foregroundStyle(.secondary)
+          if workbench.usingCLILogin {
+            Label("Using CLI sign-in", systemImage: "person.crop.circle")
+            Button("Use an API key") { workbench.disconnectCLI() }
+          } else {
+            SecureField("Autohand API key", text: $workbench.key).textFieldStyle(.roundedBorder)
+            Link(
+              "Get a Console key", destination: URL(string: "https://console.autohand.ai/api-keys")!
+            )
+            Button("Use CLI sign-in") { workbench.useCLILogin() }
+          }
         }
       }
       VStack(alignment: .leading, spacing: 8) {
@@ -92,8 +102,14 @@ struct WorkbenchView: View {
   @ViewBuilder private var transcript: some View {
     if workbench.entries.isEmpty {
       ContentUnavailableView(
-        "Start a session", systemImage: "text.bubble",
-        description: Text("Send the sample prompt or write your own.")
+        workbench.connection == .hosted ? "Start a conversation" : "Replay a release review",
+        systemImage: "text.bubble",
+        description: Text(
+          workbench.connection == .fixture
+            ? "The local demo plays a fixed example."
+            : (workbench.hasCredential
+              ? "Write a message to start chatting."
+              : "Enter a Console key or use your Autohand CLI sign-in."))
       )
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
@@ -118,18 +134,26 @@ struct WorkbenchView: View {
       if let problem = workbench.problem {
         Label(problem, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red)
       }
-      TextField("Your prompt", text: $workbench.prompt, axis: .vertical)
+      if workbench.connection == .hosted {
+        TextField(
+          "Message " + workbench.model.rawValue.capitalized, text: $workbench.prompt,
+          axis: .vertical
+        )
         .lineLimit(2...4).textFieldStyle(.plain).font(.body).disabled(workbench.isWorking)
         .padding(12).background(.quaternary.opacity(0.3), in: .rect(cornerRadius: 8))
+      } else {
+        Text(Workbench.sample).foregroundStyle(.secondary)
+      }
       HStack {
-        Button("Sample prompt") { workbench.prompt = Workbench.sample }.disabled(
-          workbench.isWorking)
         Spacer()
         if workbench.isWorking {
           ProgressView().controlSize(.small)
           Button("Stop") { activeTask?.cancel() }
         } else {
-          Button("Send", systemImage: "arrow.up.circle.fill") {
+          Button(
+            workbench.connection == .fixture ? "Replay sample" : "Send",
+            systemImage: "arrow.up.circle.fill"
+          ) {
             activeTask = Task { await workbench.generate() }
           }
           .buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: .command)

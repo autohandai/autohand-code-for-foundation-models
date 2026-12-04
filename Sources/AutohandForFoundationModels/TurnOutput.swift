@@ -105,8 +105,17 @@ struct TurnOutput {
     if let counts = chunk.usage { usage = counts }
     if chunk.choices?.isEmpty == true, chunk.usage != nil { return nil }
     guard let choices = chunk.choices, choices.count == 1, let choice = choices.first,
-      choice.index == 0, finish == nil
+      choice.index == 0
     else { throw AutohandGenerationError.invalidResponse }
+    if let finish {
+      // Fantail sends provisional and final usage with the terminal choice repeated.
+      // Only a receipt for the already-finished choice may follow its stop marker.
+      guard chunk.usage != nil, choice.finish_reason == finish,
+        (choice.delta.content ?? "").isEmpty, (choice.delta.refusal ?? "").isEmpty,
+        (choice.delta.tool_calls ?? []).isEmpty
+      else { throw AutohandGenerationError.invalidResponse }
+      return nil
+    }
     if let explanation = choice.delta.refusal {
       // Preserve the user-visible explanation, including fragmented tokens, without allowing
       // an open stream to retain unlimited output on the device.
