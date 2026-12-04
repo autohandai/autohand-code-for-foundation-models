@@ -1,0 +1,35 @@
+name: Model check
+
+on:
+  push:
+    paths:
+      - 'spec/**'
+      - '.github/workflows/model-check.yml'
+  pull_request:
+    paths:
+      - 'spec/**'
+      - '.github/workflows/model-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  tlc:
+    name: Verify ModelTurn
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Download and verify TLA+ tools 1.7.4
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --output tla2tools.jar \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          echo '936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  tla2tools.jar' | sha256sum --check -
+      - name: Check all reachable states
+        working-directory: spec
+        run: |
+          java -Xmx512m -XX:+UseParallelGC -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC \
+            -workers 1 -metadir "$RUNNER_TEMP/states" -config ModelTurn.cfg ModelTurn
