@@ -1,0 +1,14 @@
+name: Swift
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test -Xswiftc -warnings-as-errors
+      - name: Compile for iOS
+        run: xcodebuild -scheme AutohandForFoundationModels -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
