@@ -1,18 +1,22 @@
 import Foundation
 import FoundationModels
-import ImageIO
 import UniformTypeIdentifiers
 
 /// One replayable request. Only encoded data and validation rules cross the async boundary.
 struct TurnRequest {
   static let schemaTool = "autohand_structured_response"
+  let model: AutohandModel
   let body: Data
   let toolNames: Set<String>
   let guided: Bool
   let wrappedSchema: Bool
   let requiresTool: Bool
 
-  init(_ request: LanguageModelExecutorGenerationRequest, model: AutohandModel) throws {
+  init(
+    _ request: LanguageModelExecutorGenerationRequest, model: AutohandModel,
+    policy: AutohandRequestPolicy = .init()
+  ) throws {
+    self.model = model
     let options = request.generationOptions
     let enabled = options.toolCallingMode == .disallowed ? [] : request.enabledToolDefinitions
     toolNames = Set(enabled.map(\.name))
@@ -29,7 +33,7 @@ struct TurnRequest {
     requiresTool = guided || options.toolCallingMode == .required
     var payload: [String: Any] = [
       "model": model.rawValue, "stream": true,
-      "messages": try request.transcript.compactMap(Self.message),
+      "messages": try Self.messages(request.transcript, policy.imageEncoding),
     ]
     if guided, let schema = request.schema {
       var object = try Self.schemaObject(schema)
@@ -63,7 +67,9 @@ struct TurnRequest {
       }
     }
     if !tools.isEmpty { payload["tools"] = tools }
-    payload["max_tokens"] = options.maximumResponseTokens
+    let bounds = [options.maximumResponseTokens, policy.maximumOutputTokens].compactMap { $0 }
+    guard bounds.allSatisfy({ $0 > 0 }) else { throw AutohandRequestError.invalidOutputBudget }
+    payload["max_tokens"] = bounds.min()
     payload["temperature"] = options.temperature
     if let sampling = options.samplingMode {
       switch sampling.kind {
@@ -113,11 +119,45 @@ struct TurnRequest {
     return object
   }
 
-  private static func message(_ entry: Transcript.Entry) throws -> [String: Any]? {
+  private static func messages(_ transcript: Transcript, _ imageEncoding: AutohandImageEncoding)
+    throws -> [[String: Any]]
+  {
+    var pending: [String: String] = [:]
+    var messages: [[String: Any]] = []
+    for entry in transcript {
+      switch entry {
+      case .toolCalls(let batch):
+        guard pending.isEmpty, !batch.isEmpty else { throw AutohandRequestError.invalidToolHistory }
+        for call in batch {
+          guard !call.id.isEmpty, !call.toolName.isEmpty,
+            pending.updateValue(call.toolName, forKey: call.id) == nil
+          else {
+            throw AutohandRequestError.invalidToolHistory
+          }
+        }
+      case .toolOutput(let output):
+        guard pending.removeValue(forKey: output.id) == output.toolName else {
+          throw AutohandRequestError.invalidToolHistory
+        }
+      case .reasoning: continue
+      default:
+        guard pending.isEmpty else { throw AutohandRequestError.invalidToolHistory }
+      }
+      messages.append(try message(entry, imageEncoding))
+    }
+    guard pending.isEmpty else { throw AutohandRequestError.invalidToolHistory }
+    return messages
+  }
+
+  private static func message(_ entry: Transcript.Entry, _ imageEncoding: AutohandImageEncoding)
+    throws -> [String: Any]
+  {
     switch entry {
-    case .instructions(let value): return try contentMessage("system", value.segments, entry)
-    case .prompt(let value): return try contentMessage("user", value.segments, entry)
-    case .response(let value): return try contentMessage("assistant", value.segments, entry)
+    case .instructions(let value):
+      return try contentMessage("system", value.segments, entry, imageEncoding)
+    case .prompt(let value): return try contentMessage("user", value.segments, entry, imageEncoding)
+    case .response(let value):
+      return try contentMessage("assistant", value.segments, entry, imageEncoding)
     case .toolCalls(let calls):
       return [
         "role": "assistant",
@@ -129,19 +169,16 @@ struct TurnRequest {
         },
       ]
     case .toolOutput(let value):
-      var message = try contentMessage("tool", value.segments, entry)
+      var message = try contentMessage("tool", value.segments, entry, imageEncoding)
       message["tool_call_id"] = value.id
       return message
-    case .reasoning:
-      // Private reasoning from a previous turn is not part of the chat message history.
-      return nil
     default: throw unsupported(entry)
     }
   }
 
   private static func contentMessage(
     _ role: String, _ segments: [Transcript.Segment],
-    _ entry: Transcript.Entry
+    _ entry: Transcript.Entry, _ imageEncoding: AutohandImageEncoding
   ) throws -> [String: Any] {
     var texts: [String] = []
     var parts: [[String: Any]] = []
@@ -152,26 +189,24 @@ struct TurnRequest {
       case .text(let segment): text = segment.content
       case .structure(let segment): text = segment.content.jsonString
       case .attachment(let segment):
-        guard role == "user", case .image(let image) = segment.content else {
+        guard role == "user" else { throw unsupported(entry) }
+        if case .image(let image) = segment.content {
+          parts.append([
+            "type": "image_url", "image_url": ["url": try imageEncoding.dataURL(image)],
+          ])
+          containsImage = true
+          continue
+        }
+        if #available(macOS 27.2, iOS 27.2, visionOS 27.2, watchOS 27.2, *),
+          case .data(let attachment) = segment.content,
+          AutohandRequestPolicy.acceptsUTF8(attachment.contentType),
+          let decoded = String(data: attachment.content, encoding: .utf8),
+          !decoded.utf8.contains(0)
+        {
+          text = decoded
+        } else {
           throw unsupported(entry)
         }
-        let bytes = NSMutableData()
-        guard
-          let destination = CGImageDestinationCreateWithData(
-            bytes, UTType.png.identifier as CFString, 1, nil)
-        else {
-          throw unsupported(entry)
-        }
-        CGImageDestinationAddImage(
-          destination, image.cgImage,
-          [kCGImagePropertyOrientation: image.orientation.rawValue] as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { throw unsupported(entry) }
-        parts.append([
-          "type": "image_url",
-          "image_url": ["url": "data:image/png;base64," + (bytes as Data).base64EncodedString()],
-        ])
-        containsImage = true
-        continue
       @unknown default: throw unsupported(entry)
       }
       texts.append(text)
