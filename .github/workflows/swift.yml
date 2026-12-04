@@ -12,3 +12,8 @@ jobs:
       - run: swift test -Xswiftc -warnings-as-errors
       - name: Compile for iOS
         run: xcodebuild -scheme AutohandForFoundationModels -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+      - name: Test the macOS example app
+        run: >-
+          xcodebuild -project Examples/ModelWorkbench/ModelWorkbench.xcodeproj
+          -scheme ModelWorkbench -destination 'platform=macOS,arch=arm64'
+          -derivedDataPath "$RUNNER_TEMP/Workbench" test
