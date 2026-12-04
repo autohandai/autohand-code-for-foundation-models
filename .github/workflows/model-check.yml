@@ -33,3 +33,5 @@ jobs:
         run: |
           java -Xmx512m -XX:+UseParallelGC -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC \
             -workers 1 -metadir "$RUNNER_TEMP/states" -config ModelTurn.cfg ModelTurn
+          java -Xmx256m -XX:+UseParallelGC -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC \
+            -workers 1 -metadir "$RUNNER_TEMP/extra-states" -config StreamEnvelope.cfg StreamEnvelope
