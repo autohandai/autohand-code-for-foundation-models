@@ -16,7 +16,7 @@ After validation, send each call to the Foundation Models channel in order. The 
 
 ## Guided responses
 
-Represent the requested generation schema as the input to a private function named `autohand_structured_response`. Reserve that name in tool registration. When the request includes application tools, allow a batch of registered application calls or exactly one private schema call. Reject a response mixing those two forms. The private call produces response content for Foundation Models to decode. It never becomes an application tool invocation.
+Represent the requested generation schema as the input to a private function named `autohand_structured_response`. Reserve that name in tool registration. An executor request with an effective tool policy of `.required` must call a registered application tool. Suppress the private function on that turn, even when the session requests structured output. If a later turn permits a final answer, the executor can then offer the private function. When guided output and optional application tools are both eligible, allow a batch of registered application calls or exactly one private schema call. Reject a response mixing those two forms. The private call produces response content for Foundation Models to decode. It never becomes an application tool invocation.
 
 The adapter can validate call framing, IDs, names and JSON shape. Apple's generation and tool types remain responsible for interpreting the generated fields. A complete JSON object alone does not establish that it satisfies an application's Swift type.
 

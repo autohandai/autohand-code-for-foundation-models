@@ -1,6 +1,6 @@
 # Model checking a Foundation Models turn
 
-`ModelTurn.tla` models the boundary between an inference stream and the events an executor can hand to Apple's Foundation Models. Text can be visible before the response finishes. In contrast, an incomplete tool call can trigger a side effect if it reaches the framework. The model therefore distinguishes receiving fragments, seeing a finish reason, receiving the stream terminator, validating a batch, and sending individual events.
+`ModelTurn.tla` models the boundary between an inference stream and the events an executor can hand to Apple's Foundation Models. Text can be visible before the response finishes. An incomplete tool call can trigger a side effect if it reaches the framework. The model therefore distinguishes receiving fragments, seeing a finish reason, receiving the stream terminator, validating a batch, and sending individual events.
 
 ## Run TLC
 
@@ -15,14 +15,15 @@ echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $work/tl
   -workers 1 -metadir "$work/states" -config ModelTurn.cfg ModelTurn)
 ```
 
-A successful run ends with `Model checking completed. No error has been found.` The configuration includes both models and both normal and guided turns. Two abstract slots allow TLC to explore fragmented arguments, a missing lower index, duplicate IDs, an invalid second call, and cancellation between valid calls.
+A successful run ends with `Model checking completed. No error has been found.` The configuration includes both models and normal, guided, and required-application-tool turns. Two abstract slots allow TLC to explore fragmented arguments, a missing lower index, duplicate IDs, an invalid second call, and cancellation between valid calls.
 
 ## What the properties check
 
 | Property | Operational meaning |
 | --- | --- |
-| `DispatchSafety` | Every published application call belongs to a completely validated batch, after a tool finish and successful stream completion. The batch can appear in either normal or guided mode. |
+| `DispatchSafety` | Every published application call belongs to a completely validated batch, after a tool finish and successful stream completion. Application tools remain eligible in guided mode. |
 | `GuidedSafety` | A structured response comes from exactly one private schema call in guided mode. No application call is published from that batch. |
+| `RequiredApplicationTool` | An executor turn with an effective policy of `.required` can only finish successfully by emitting a registered application call. The private schema function cannot satisfy this policy. |
 | `NoOutputAfterTerminal` | Once a turn ends, fails or cancels, no further event can appear. Earlier text or a prefix of an already validated tool batch can remain visible. |
 | `ModelIsStable` and `TypeOK` | Each turn retains its selected Fantail or Moa identity and stays within the modeled states. |
 

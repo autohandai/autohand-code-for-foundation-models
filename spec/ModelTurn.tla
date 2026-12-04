@@ -9,7 +9,9 @@ Shapes == {"incomplete", "valid"}
 Empty == [id |-> "none", name |-> "none", args |-> "incomplete"]
 Fragments == [id : IDs \cup {"none"}, name : Names \cup {"none"}, args : Shapes]
 Models == {"fantail", "moa"}
-Modes == {"normal", "guided"}
+\* These are effective policies for a single executor request. A dynamic
+\* session policy may change between requests.
+Modes == {"normal", "guided", "requireApplication"}
 
 VARIABLES model, mode, phase, calls, reason, sawDone, sent, jsonSent, hasText
 vars == <<model, mode, phase, calls, reason, sawDone, sent, jsonSent, hasText>>
@@ -41,7 +43,7 @@ Fragment ==
     /\ UNCHANGED <<model, mode, phase, reason, sawDone, sent, jsonSent, hasText>>
 
 Text ==
-    /\ phase = "streaming" /\ mode = "normal" /\ hasText' = TRUE
+    /\ phase = "streaming" /\ mode # "guided" /\ hasText' = TRUE
     /\ UNCHANGED <<model, mode, phase, calls, reason, sawDone, sent, jsonSent>>
 
 Finish ==
@@ -96,6 +98,8 @@ DispatchSafety ==
 GuidedSafety ==
     jsonSent => (sawDone /\ reason = "tools" /\ mode = "guided" /\
                  Cardinality(Used) = 1 /\ ValidBatch("privateSchema") /\ sent = {})
+RequiredApplicationTool ==
+    (mode = "requireApplication" /\ phase = "ended") => (sent # {} /\ ~jsonSent)
 NoOutputAfterTerminal ==
     [][Terminal => UNCHANGED <<sent, jsonSent, hasText>>]_vars
 ModelIsStable == [][model' = model]_vars
