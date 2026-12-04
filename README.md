@@ -2,6 +2,10 @@
 
 Use Fantail and Moa in an Apple app through `LanguageModelSession`. The session sends prompts to Autohand, streams the answer into the Foundation Models transcript, and can invoke Swift tools registered by your app. Inference requires a network connection and an Autohand account with access to the selected model.
 
+## Run the example in Xcode
+
+Open the Model Workbench project from the repository, select the **ModelWorkbench** scheme and **My Mac**, then choose **Product → Run**. Leave the connection on **Local fixture** for a reproducible first run. Send the sample prompt with Fantail, then switch to Moa and choose **Structured** to see a typed release summary. For a hosted request, select **Autohand API** and supply your own development key. [Model Workbench project and instructions](Examples/ModelWorkbench/) · [Walkthrough with screenshots](https://docs.autohand.ai/integrations/apple-foundation-models)
+
 ## Install
 
 Use Xcode 27 and deploy to macOS 27, iOS 27, visionOS 27, or watchOS 27. Add the package in Xcode using **File → Add Package Dependencies**, or add these entries to your manifest.
